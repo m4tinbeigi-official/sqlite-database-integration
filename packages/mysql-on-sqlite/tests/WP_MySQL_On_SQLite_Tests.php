@@ -1471,6 +1471,92 @@ class WP_MySQL_On_SQLite_Tests extends TestCase {
 	}
 
 	/**
+	 * @dataProvider regexpHyphenAfterShorthandCases
+	 */
+	public function testRegexpHyphenAfterShorthand( $sql, $expected ) {
+		$this->assertQuery( "SELECT $sql AS r" );
+		$this->assertSame( $expected, $this->last_result[0]->r );
+	}
+
+	public static function regexpHyphenAfterShorthandCases() {
+		return array(
+			'full email pattern'        => array( "REGEXP_LIKE('first.last-x@my-site.example.com', '^[\\\\w-\\\\.]+@([\\\\w-]+\\\\.)+[\\\\w-]{2,4}\$')", '1' ),
+			'email pattern, operator'   => array( "'a@b.co' REGEXP '^[\\\\w-\\\\.]+@'", '1' ),
+			'email pattern'             => array( "REGEXP_LIKE('foo-bar@example.com', '^[\\\\w-.]+@[\\\\w-]+\\\\.\\\\w+\$')", '1' ),
+			'slug pattern'              => array( "REGEXP_LIKE('a1', '^[a-z\\\\d-_]+\$')", '1' ),
+
+			// A hyphen after a shorthand class matches itself.
+			'\\d, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\d-x]\$')", '1' ),
+			'\\d, shorthand'            => array( "REGEXP_LIKE('5', '^[\\\\d-x]\$')", '1' ),
+			'\\d, last character'       => array( "REGEXP_LIKE('x', '^[\\\\d-x]\$')", '1' ),
+			'\\d, past last character'  => array( "REGEXP_LIKE('y', '^[\\\\d-x]\$')", '0' ),
+			'\\D, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\D-1]\$')", '1' ),
+			'\\D, last character'       => array( "REGEXP_LIKE('1', '^[\\\\D-1]\$')", '1' ),
+			'\\D, other digit'          => array( "REGEXP_LIKE('2', '^[\\\\D-1]\$')", '0' ),
+			'\\s, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\s-x]\$')", '1' ),
+			'\\s, other letter'         => array( "REGEXP_LIKE('a', '^[\\\\s-x]\$')", '0' ),
+			'\\S, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\S-x]\$')", '1' ),
+			'\\S, space'                => array( "REGEXP_LIKE(' ', '^[\\\\S-x]\$')", '0' ),
+			'\\w, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\w-.]\$')", '1' ),
+			'\\w, dot'                  => array( "REGEXP_LIKE('.', '^[\\\\w-.]\$')", '1' ),
+			'\\W, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\W-x]\$')", '1' ),
+			'\\W, other letter'         => array( "REGEXP_LIKE('y', '^[\\\\W-x]\$')", '0' ),
+			'\\h, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\h-x]\$')", '1' ),
+			'\\H, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\H-x]\$')", '1' ),
+			'\\v, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\v-x]\$')", '1' ),
+			'\\V, hyphen'               => array( "REGEXP_LIKE('-', '^[\\\\V-x]\$')", '1' ),
+			'last in the set'           => array( "REGEXP_LIKE('-', '^[\\\\w-]\$')", '1' ),
+			'before a shorthand'        => array( "REGEXP_LIKE('-', '^[\\\\w-\\\\d]\$')", '1' ),
+			'before an escape, hyphen'  => array( "REGEXP_LIKE('-', '^[\\\\w-\\\\]]\$')", '1' ),
+			'before an escape, bracket' => array( "REGEXP_LIKE(']', '^[\\\\w-\\\\]]\$')", '1' ),
+			'before a range, hyphen'    => array( "REGEXP_LIKE('-', '^[\\\\d-a-c]\$')", '1' ),
+			'before a range, in range'  => array( "REGEXP_LIKE('b', '^[\\\\d-a-c]\$')", '1' ),
+			'before a range, past it'   => array( "REGEXP_LIKE('e', '^[\\\\d-a-c]\$')", '0' ),
+
+			'outside of a set'          => array( "REGEXP_LIKE('1-2', '^\\\\d-\\\\d\$')", '1' ),
+			'with a quantifier'         => array( "REGEXP_LIKE('1--', '^\\\\d-{2}\$')", '1' ),
+
+			// An escaped character can start a range.
+			'escaped backslash, range'  => array( "REGEXP_LIKE('a', '^[\\\\\\\\-a]\$')", '1' ),
+			'escaped backslash, past'   => array( "REGEXP_LIKE('Z', '^[\\\\\\\\-a]\$')", '0' ),
+			'control escape, range'     => array( "REGEXP_LIKE('a', '^[\\\\t-x]\$')", '1' ),
+			'control backslash, range'  => array( "REGEXP_LIKE('m', '^[\\\\c\\\\d-z]\$')", '1' ),
+			'control backslash, hyphen' => array( "REGEXP_LIKE('-', '^[\\\\c\\\\d-z]\$')", '0' ),
+			'literal letter after it'   => array( "REGEXP_LIKE('\\\\d-x', '^\\\\\\\\d-x\$')", '1' ),
+			'quoted shorthand'          => array( "REGEXP_LIKE('\\\\w-', '^\\\\Q\\\\w-\\\\E\$')", '1' ),
+		);
+	}
+
+	/**
+	 * @dataProvider regexpSetSyntaxAfterShorthandCases
+	 */
+	public function testRegexpSetSyntaxAfterShorthand( $subject, $pattern ) {
+		// Rewriting these patterns could turn a PCRE2 error into a false match.
+		$sql = sprintf( 'SELECT REGEXP_LIKE(%s, %s) AS r', $this->engine->quote( $subject ), $this->engine->quote( $pattern ) );
+		if ( PHP_VERSION_ID < 70300 ) {
+			// PCRE 8 already accepts these patterns.
+			$this->assertQuery( $sql );
+			$this->assertSame( '1', $this->last_result[0]->r );
+			return;
+		}
+		$this->assertQueryError( $sql, "Invalid regular expression: $pattern." );
+	}
+
+	public static function regexpSetSyntaxAfterShorthandCases() {
+		return array(
+			'set difference'                => array( '.', '^[\w--x]$' ),
+			'nested set'                    => array( '5]', '^[\d-[5]]$' ),
+			'hyphen before intersection'    => array( 'a', '^[\w-x&&\d]$' ),
+			'hyphen after intersection'     => array( 'a', '^[\d&&\w-x]$' ),
+			'hyphen in nested set'          => array( '-]', '^[a&&[\w-x]]$' ),
+			'POSIX class intersection'      => array( 'a', '^[\d-x[:alpha:]&[:digit:]]$' ),
+			'Unicode property intersection' => array( '5', '^[\w-.\p{L}&[:alpha:]]$' ),
+			'extended mode, spaced hyphens' => array( '-', '(?x)^[\w- -a]$' ),
+			'stray end quote'               => array( 'x-', '^\Ex[\w-.]$' ),
+		);
+	}
+
+	/**
 	 * @dataProvider regexpBigIntegerCases
 	 */
 	public function testRegexpBigIntegerOperands( $sql, $expected ) {
