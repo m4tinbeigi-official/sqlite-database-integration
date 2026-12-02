@@ -1557,6 +1557,37 @@ class WP_MySQL_On_SQLite_Tests extends TestCase {
 	}
 
 	/**
+	 * @dataProvider regexpNegatedSetOfOneLetterCases
+	 */
+	public function testRegexpNegatedSetOfOneLetter( $sql, $expected ) {
+		$this->assertQuery( "SELECT $sql AS r" );
+		$this->assertSame( $expected, $this->last_result[0]->r );
+	}
+
+	public static function regexpNegatedSetOfOneLetterCases() {
+		return array(
+			// Check the bytes so a partial UTF-8 character is visible on failure.
+			'one match'          => array( "HEX(REGEXP_REPLACE('日本s', '[^s]', '-', 1, 1))", '2DE69CAC73' ),
+			'all matches'        => array( "REGEXP_REPLACE('日本s', '[^s]', '-')", '--s' ),
+			'REGEXP_SUBSTR'      => array( "REGEXP_SUBSTR('日本', '[^s]')", '日' ),
+			'REGEXP_INSTR'       => array( "REGEXP_INSTR('s日', '[^s]', 1, 1, 1)", '3' ),
+			'anchored'           => array( "REGEXP_LIKE('日', '^[^s]\$')", '1' ),
+			'operator'           => array( "'日' REGEXP '^[^s]\$'", '1' ),
+			'between characters' => array( "REGEXP_LIKE('a日b', 'a[^s]b')", '1' ),
+			'with a count'       => array( "REGEXP_REPLACE('日本', '[^s]{2}', '-')", '-' ),
+			'uppercase'          => array( "REGEXP_REPLACE('日S', '[^S]', '-')", '-S' ),
+			'Greek letter'       => array( "REGEXP_REPLACE('日σ', '[^σ]', '-')", '-σ' ),
+			'three-byte letter'  => array( "REGEXP_REPLACE('日ṡ', '[^ṡ]', '-')", '-ṡ' ),
+			'other cases'        => array( "REGEXP_REPLACE('sSſx', '[^s]', '-')", 'sSſ-' ),
+			'other cases, Greek' => array( "REGEXP_REPLACE('σςΣx', '[^σ]', '-')", 'σςΣ-' ),
+			'case-sensitive'     => array( "REGEXP_REPLACE('sSx', '[^s]', '-', 1, 0, 'c')", 's--' ),
+			'quoted'             => array( "REGEXP_LIKE('[^s]', '^\\\\Q[^s]\\\\E\$')", '1' ),
+			'control then quote' => array( "REGEXP_LIKE('\x1C[^s]', '^\\\\c\\\\\\\\Q[^s]\\\\E\$')", '1' ),
+			'extra quoted s'     => array( "REGEXP_LIKE('\x1C[^ss]', '^\\\\c\\\\\\\\Q[^s]\\\\E\$')", '0' ),
+		);
+	}
+
+	/**
 	 * @dataProvider regexpBigIntegerCases
 	 */
 	public function testRegexpBigIntegerOperands( $sql, $expected ) {

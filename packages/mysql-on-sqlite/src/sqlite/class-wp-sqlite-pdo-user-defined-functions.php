@@ -1353,9 +1353,7 @@ class WP_SQLite_PDO_User_Defined_Functions {
 	}
 
 	/**
-	 * Escape pattern delimiters and NUL bytes that are not already escaped, read
-	 * "\K" as "K", escape a hyphen after a shorthand class, and, if asked, make
-	 * "\G" never match.
+	 * Prepare a MySQL regex for use as a slash-delimited PCRE pattern.
 	 *
 	 * PHP before 8.2 rejects NUL bytes in patterns, so they become "\x00".
 	 *
@@ -1398,6 +1396,15 @@ class WP_SQLite_PDO_User_Defined_Functions {
 			$pattern
 		);
 
+		/*
+		 * Before PCRE2 10.40, JIT can match only part of a UTF-8 character with
+		 * a case-insensitive "[^s]". Writing "[^ss]" avoids the bug. Equivalent
+		 * sets like "[^\x73]" and "[^s-s]" still have this problem.
+		 * Skip patterns containing "\c". In "\c\\Q", the control escape consumes
+		 * the first backslash, so the scanner can miss the start of quoted text.
+		 */
+		$splits_characters = version_compare( explode( ' ', PCRE_VERSION )[0], '10.40', '<' ) && false === strpos( $pattern, '\c' );
+
 		$escaped = '';
 		$quoted  = false;
 		$length  = strlen( $pattern );
@@ -1425,6 +1432,12 @@ class WP_SQLite_PDO_User_Defined_Functions {
 					$escaped .= '\\-';
 					++$i;
 				}
+			} elseif (
+				$splits_characters && '[' === $character
+				&& preg_match( '/(*NO_START_OPT)\[\^([a-zA-Z]|[\xC2-\xF4][\x80-\xBF]{1,3})\]/A', $pattern, $match, 0, $i )
+			) {
+				$escaped .= '[^' . $match[1] . $match[1] . ']';
+				$i       += strlen( $match[0] ) - 1;
 			} elseif ( isset( $special[ $character ] ) ) {
 				$escaped .= $special[ $character ];
 			} else {
